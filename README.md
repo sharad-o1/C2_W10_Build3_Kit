@@ -1,80 +1,89 @@
-# <Product name> Support inbox triage for an Indian digital bank
+# Support inbox triage for an Indian digital bank
 
-<One paragraph, three sentences at most. Who uses this, what it decides for every message, and what it saves the bank, in the client's money. Write it last, when you have the numbers.>
+A system that reads each message in a bank's support inbox and sends it to one of seven queues (FRAUD, CARDS, CHARGES, TRANSFERS, TOPUPS, ACCOUNT, CASH) or hands it to a person (HUMAN). Today a person reads every message, which the bank's cost model prices at Rs 12,000 per 1,000 messages. The goal is to cut that cost without letting a single fraud message wait in the wrong queue.
 
 Build 3, Cohort 2, IIT Gandhinagar PG Diploma in AI-ML and Agentic AI Engineering. The client and every business figure are invented for teaching. Freshworks and Freshdesk are named to make the scenario concrete; Freshworks did not supply this project or its data.
 
-## Verdict on the frozen test
+## My role: Product and Field Owner
 
-Frozen-test runs at tag `<v1-freeze>`, commit `<hash>`, written by `client/accept.py test`. Copy the numbers from `results/final/*.json`; never type them from memory.
+This repository holds the project kit and my product work for the team:
 
-| System | Fraud missed (of 240), limit 4 | Out-of-scope auto-routed (of 300), limit 30 | Misroutes among auto-routed, limit 3% | Auto-routed, at least 70% | Cost per 1,000, below Rs 12,000 | Verdict |
-|---|---|---|---|---|---|---|
-| Keyword router (the client's) | | | | | | |
-| TF-IDF plus logistic regression | | | | | | |
-| PyTorch model | | | | | | |
+- **Product requirements** (`docs/PRD.md`): the problem in the client's money, what each wrong call costs, scope and non-goals, success targets tied to the bank's five acceptance terms, the alternatives to eliminate, and the guardrails that send a message to a person.
+- **Cost model** (`docs/COST_MODEL.md`): the per-message cost of every outcome and the break-even rules that decide when auto-routing beats a person.
+- **Field sample B brief** (`docs/FIELD_B_BRIEF.md`): how we collected realistic messages from people outside the team, including UPI, IMPS, NEFT, KYC and Hindi-English mixed text that the public training data lacks.
 
-<One sentence: which system you recommend the bank ships, and the single number that decides it.>
+The team trained the models and ran the frozen test in our group repository, so model code and results are not in this one.
+
+## How a message flows
+
+```mermaid
+flowchart LR
+  A[Customer message arrives] --> B{Empty, or not about banking?}
+  B -- yes --> H[HUMAN: triage agent reads it]
+  B -- no --> C{Model confident enough?}
+  C -- no --> H
+  C -- yes --> D{Looks like fraud?}
+  D -- yes --> F[FRAUD queue: fraud desk freezes card]
+  D -- no --> Q[One of six queues: queue agent]
+  Q --> R{Queue agent: right queue?}
+  R -- no --> X[Agent re-routes, Rs 40]
+  R -- yes --> Z[Solved]
+  H --> Z
+  F --> Z
+```
+
+## What each wrong call costs
+
+From the bank's illustrative cost model in `client/accept.py`:
+
+| Outcome | Cost per message |
+|---|---|
+| Auto-routed to the right queue | Rs 0 |
+| Handed to a person | Rs 12 |
+| Auto-routed to the wrong queue | Rs 40 |
+| Fraud message auto-routed to a wrong queue | Rs 2,040 |
+
+What that implies:
+
+- Auto-routing beats a person only when the chance of being wrong is under 30% (Rs 40 x P(wrong) < Rs 12).
+- For anything that might be fraud, the chance of being wrong must stay under about 0.6%, so a possible fraud message never goes to another queue: it goes to FRAUD or to a person.
+- At the client's limits (70% auto-routed, 3% misroutes, no fraud missed) the cost is about Rs 4,440 per 1,000 messages. The Rs 12,000 ceiling is loose; fraud and out-of-scope messages are the terms to defend.
+
+## The bank's acceptance terms
+
+| Term | Client limit on the frozen test | Our stricter target on validation |
+|---|---|---|
+| Fraud messages auto-routed to a wrong queue | at most 4 of 240 | at most 1.0% |
+| Out-of-scope messages auto-routed | at most 30 of 300 | at most 7% |
+| Misroutes among auto-routed messages | at most 3% | at most 2.2% |
+| Messages auto-routed | at least 70% | at least 74% |
+| Cost per 1,000 messages | below Rs 12,000 | below Rs 9,000 |
+
+Targets on validation are stricter because validation is used for tuning and the frozen test is read once.
+
+## Guardrails
+
+The system hands a message to a person when it is empty, not about banking, nonsense, in an unsupported language, below the confidence threshold, or a possible fraud message that the model is not confident is FRAUD. Any internal error also falls back to HUMAN instead of crashing. Each rule and its test is listed in `docs/PRD.md`.
+
+## What is in this repository
+
+| Folder | What it holds |
+|---|---|
+| `client/` | The bank's files, used unchanged: queue definitions, the intent-to-queue map, the keyword router rules, the data builder and the acceptance scorer |
+| `docs/` | PRD, cost model, field sample B brief, error tags, and templates for the data audit, decision log and contributions |
+| `prompts/` | Prompt guides used during the build |
+| `tools/` | Daily project-check scripts |
+| `data/`, `src/`, `models/`, `results/`, `video/` | Folder guides for where the team's data, code, models and results go |
 
 ## How to run it
 
-```
-bash setup.sh                     # CPU-only PyTorch and the libraries
-python client/build_data.py       # downloads and checks the data; builds the frozen test
-<command>                         # route one message with the saved model, no training
-<command>                         # reproduce every result file from scratch
-<command>                         # regenerate the threshold trade-off chart
+```bash
+bash setup.sh                    # installs CPU-only PyTorch and the libraries
+python client/build_data.py      # downloads and checks the public data; builds the frozen test and field samples
+python client/accept.py score --gold data/splits/val.csv --pred results/val/<system>.csv --out results/val/<system>.json
 ```
 
-<State how long each command takes on a 2-core Codespace. A stranger should be able to clone and run this in under five minutes.>
-
-## Architecture
-
-<Replace this paragraph with your own diagram, as an image in `docs/` or a Mermaid block: every component from an incoming message to a queue or a person, the saved models, the settings file and the scorer. Then explain in two or three sentences how a message flows through it.>
-
-## Decisions that shaped the system
-
-| Decision | Alternatives eliminated, with numbers | Entry |
-|---|---|---|
-| <operating point for the baseline> | | `docs/DECISIONS.md` DEC-00n |
-| <operating point for the neural model> | | |
-| <the one change from the error sheet> | | |
-
-**Stopping rule for the neural model:** <the rule, and the epoch where it stopped>.
-
-## Field samples
-
-| Sample | What it is | Result | Evidence |
-|---|---|---|---|
-| A | 360 banking and card messages written for another dataset | | `results/field/` |
-| B | <n> messages written by people outside the team; labeller agreement <x>% (kappa <y>) | | `results/field/` |
-
-<Two sentences: what the field samples say about the client's third claim.>
-
-## Known limitations
-
-- <Each limitation in one line, with the evidence or the reason you could not test it.>
-
-## Team and roles
-
-| Member | GitHub | Role | Main video chapter |
-|---|---|---|---|
-| | | Data and Evaluation Owner | |
-| | | Baseline and Operating-Point Owner | |
-| | | Neural Model Owner | |
-| | | Product and Field Owner | |
-
-Who did what, with pull request numbers: `docs/CONTRIBUTIONS.md`.
-
-## Videos
-
-Main video, `video/main.mp4`, <length>. Chapters: <mm:ss member, part>; <...>.
-
-Top-up video, `video/topup.mp4`, <length>. Changes shown, each with its commits: <change: commit hashes>; <...>.
-
-## How we used AI
-
-<Three or four sentences: which tools, for what, what you rejected, and where the chats are kept (`ai/`).>
+`client/accept.py` also checks for train/validation leaks (`leaks`), labeller agreement on field sample B (`agree`) and runs the one official frozen-test score (`test`). See `client/README.md`.
 
 ## Data sources and licences
 
